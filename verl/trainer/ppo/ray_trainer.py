@@ -1499,6 +1499,13 @@ class RayPPOTrainer:
 
                         if reward_extra_infos_dict:
                             batch.non_tensor_batch.update({k: np.array(v) for k, v in reward_extra_infos_dict.items()})
+                            # 補回 verl 舊版(main pin 的 8d877f6)訓練期分項 reward 曲線,
+                            # 升級到 a4351480 時被上游移除。命名沿用上游 critic/rewards/{key}。
+                            for key in reward_extra_infos_dict:
+                                if key != "score":
+                                    metrics[f"critic/rewards/{key}"] = float(
+                                        np.mean(np.array(reward_extra_infos_dict[key]))
+                                    )
 
                         # compute rewards. apply_kl_penalty if available
                         if self.config.algorithm.use_kl_in_reward:
