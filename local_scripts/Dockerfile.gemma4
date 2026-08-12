@@ -1,0 +1,69 @@
+# gemma-4-E2B GRPO on verl main (branch support-gemma4-main-f773c96a)
+#
+# Base: verlai/verl:vllm024.dev2 — the only official verl image whose transformers
+# carries the gemma4 module (5.5.3) alongside vLLM 0.24.0. Pinned by digest so the
+# target machine gets byte-identical layers even if the dev tag is re-pushed.
+#
+# The one and only change: transformers 5.5.3 -> 5.10.4.
+#   gemma-4-E2B has 35 layers with num_kv_shared_layers=20: layers 13/14 write their
+#   KV into a shared_kv_states dict that layers 15-34 read back. Up to transformers
+#   5.8.0 that dict is a plain {}. FSDP2's MixedPrecisionPolicy(cast_forward_inputs=True)
+#   runs _apply_to_tensors over the forward kwargs, which rebuilds any dict it sees, so
+#   every wrapped decoder layer receives its own copy and the reads miss:
+#       modeling_gemma4.py:1208 shared_kv_states[self.kv_shared_layer_index] -> KeyError: 13
+#   Upstream (huggingface/transformers#45663) swapped the dict for a UserDict, which
+#   _apply_to_tensors passes through untouched. The fix ships from 5.9.0; 5.10.4 is the
+#   newest release still satisfying verl (<5.11) and vLLM 0.24.0 (>=5.5.3), and it moves
+#   no other package.
+#
+# Deliberately NOT baked in:
+#   - the gemma-4-E2B weights            -> mount the HF cache at runtime
+#   - verl itself (no pip install -e .)  -> mount the checkout, run with cwd on it
+#   - credentials                        -> .germ.env stays on the host
+#
+# Known side effect: megatron-bridge 0.5.2 pins transformers<5.9.0, so the Megatron
+# backend is unsupported in this image. The FSDP path is unaffected.
+#
+# Build:
+#   docker build -f Dockerfile.gemma4 -t jjjjjjudy/dllm-rl:gemma4-vllm024 .
+#
+# Run on the target machine:
+#   docker run -d --name verl --gpus all --net=host --shm-size=64g \
+#     -v /path/to/verl:/workspace/verl \
+#     -v $HOME/.cache/huggingface:/root/.cache/huggingface \
+#     -w /workspace/verl \
+#     jjjjjjudy/dllm-rl:gemma4-vllm024 sleep infinity
+
+FROM verlai/verl:vllm024.dev2@sha256:b867883b0dd011363e69ab2ab344922a28c5bd0409e2a324e3ee70fb27ca7543
+
+RUN pip install --no-cache-dir "transformers==5.10.4"
+
+# mlflow for trainer.logger=[...,"mlflow"]. Neither the base image nor `pip install -e .`
+# provides it -- verl's setup.py lists only wandb and tensorboard, and every mlflow call
+# site in verl/utils/tracking.py is a lazy import.
+#
+# mlflow-skinny, not mlflow: verl only ever touches client APIs (set_tracking_uri,
+# set_experiment, start_run, log_params, log_metrics, log_artifact), all of which skinny
+# has. The full package would drag in the serving stack and, worse, move three packages
+# the training stack depends on -- numpy 1.26.4 -> 2.5.2, pandas 3.0.5 -> 2.3.3 and
+# protobuf 7.35.1 -> 6.33.6, the latter two being major-version *downgrades*.
+#
+# --no-deps with the closure spelled out: mlflow-skinny caps protobuf at <7, which alone
+# would still force the 7.35.1 -> 6.33.6 downgrade. The six packages below are exactly
+# what pip resolved as missing (minus protobuf), so nothing else moves. Verified in-image:
+# mlflow.protos imports clean against protobuf 7.35.1, and log_params/log_metrics/
+# log_artifact round-trip end to end.
+#
+# Note: mlflow 3.x has put the local `file://` store in maintenance mode -- it now raises
+# unless MLFLOW_ALLOW_FILE_STORE=true. Irrelevant when pointing at a remote tracking
+# server, which is the intended use.
+RUN pip install --no-cache-dir --no-deps \
+        "mlflow-skinny==3.15.1" \
+        "GitPython==3.1.59" \
+        "databricks-sdk==0.126.0" \
+        "gitdb==4.0.12" \
+        "smmap==5.0.3" \
+        "sqlparse==0.5.5"
+
+LABEL org.opencontainers.image.description="verl main + vLLM 0.24.0 + transformers 5.10.4 + mlflow-skinny, for gemma-4-E2B GRPO (FSDP2)"
+LABEL org.opencontainers.image.base.name="verlai/verl:vllm024.dev2"
