@@ -65,5 +65,17 @@ RUN pip install --no-cache-dir --no-deps \
         "smmap==5.0.3" \
         "sqlparse==0.5.5"
 
-LABEL org.opencontainers.image.description="verl main + vLLM 0.24.0 + transformers 5.10.4 + mlflow-skinny, for gemma-4-E2B GRPO (FSDP2)"
+# dllm-rl's table reward (reward/table_reward.py) needs sacrebleu + rouge-score. These
+# are not verl dependencies -- they belong to dllm-rl's custom_reward_function, which the
+# scripts/*.sh used to `pip3 install` at job start. Baking them in removes that per-run
+# network dependency. Note reward/registry.py imports table_reward at module level, so a
+# missing package fails at import even for a citation-only job.
+#
+# No --no-deps here: resolved against this image, all eight packages (sacrebleu,
+# rouge-score, colorama, lxml, nltk, defusedxml, joblib, portalocker) are pure additions
+# -- numpy 1.26.4, regex, tabulate, absl-py, six, click and tqdm already satisfy the
+# constraints and stay put.
+RUN pip install --no-cache-dir "sacrebleu==2.6.0" "rouge-score==0.1.2"
+
+LABEL org.opencontainers.image.description="verl main + vLLM 0.24.0 + transformers 5.10.4 + mlflow-skinny + sacrebleu/rouge-score, for gemma-4-E2B GRPO (FSDP2)"
 LABEL org.opencontainers.image.base.name="verlai/verl:vllm024.dev2"
